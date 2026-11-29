@@ -182,6 +182,80 @@ function caseEmbed(record, title = `Case #${record.id}`) {
 }
 
 // =====================================
+// CASE NOTIFICATION DMS
+// =====================================
+
+async function sendCaseDM(guild, userId, record, action = "issued") {
+  const user = await client.users.fetch(userId).catch(() => null);
+
+  if (!user) {
+    console.log(`Could not find user ${userId} for case #${record.id}.`);
+    return;
+  }
+
+  const isVoid = action === "voided";
+  const isPromotion = record.type === "promotion";
+
+  const title = isVoid
+    ? `${isPromotion ? "Promotion" : "Infraction"} Voided`
+    : isPromotion
+      ? "You've Been Promoted!"
+      : "Staff Infraction Issued";
+
+  const description = isVoid
+    ? `Your ${isPromotion ? "promotion" : "infraction"} has been voided in **${guild.name}**.`
+    : isPromotion
+      ? `Congratulations! You have received a promotion in **${guild.name}**.`
+      : `A staff infraction has been issued to you in **${guild.name}**.`;
+
+  const embed = new EmbedBuilder()
+    .setColor(isVoid ? 0x777777 : isPromotion ? 0x2ecc71 : 0xe74c3c)
+    .setTitle(title)
+    .setDescription(description)
+    .addFields(
+      { name: "Case ID", value: `#${record.id}`, inline: true },
+      { name: "Type", value: safeText(record.type), inline: true },
+      { name: "Reason", value: safeText(record.reason) },
+      {
+        name: isVoid ? "Voided By" : "Issued By",
+        value: `<@${isVoid ? record.voidedBy : record.moderatorId}>`,
+        inline: true,
+      }
+    )
+    .setTimestamp();
+
+  if (isPromotion && record.roleId) {
+    embed.addFields({
+      name: "Promotion Role",
+      value: `<@&${record.roleId}>`,
+      inline: true,
+    });
+  }
+
+  if (isVoid) {
+    embed.addFields({
+      name: "Void Reason",
+      value: safeText(record.voidReason),
+    });
+  }
+
+  if (record.duration) {
+    embed.addFields({
+      name: "Duration",
+      value: safeText(record.duration),
+      inline: true,
+    });
+  }
+
+  try {
+    await user.send({ embeds: [embed] });
+    console.log(`Sent ${action} DM to ${user.tag} for case #${record.id}.`);
+  } catch {
+    console.log(`Could not DM ${user.tag} about case #${record.id}.`);
+  }
+}
+
+// =====================================
 // TICKET SYSTEM
 // =====================================
 
@@ -1119,7 +1193,11 @@ client.on("interactionCreate", async interaction => {
         caseEmbed(record, "Infraction Issued")
       );
 
-      return interaction.reply({ content: `Issued **${type}** to ${user}. Case #${record.id}.` });
+      await sendCaseDM(interaction.guild, user.id, record, "issued");
+
+      return interaction.reply({
+        content: `Issued **${type}** to ${user}. Case #${record.id}.`
+      });
     }
 
     // MODERATION HISTORY
@@ -1218,6 +1296,9 @@ client.on("interactionCreate", async interaction => {
 
       saveDB();
 
+      // DM THE USER THAT THEIR CASE WAS VOIDED
+      await sendCaseDM(interaction.guild, record.userId, record, "voided");
+
       await sendLog(
         interaction.guild,
         config.infractionLogChannelId,
@@ -1264,7 +1345,12 @@ client.on("interactionCreate", async interaction => {
         caseEmbed(record, "Promotion Issued")
       );
 
-      return interaction.reply({ content: `Promoted ${user} with ${role}. Case #${record.id}.` });
+      // DM THE USER ABOUT THEIR PROMOTION
+      await sendCaseDM(interaction.guild, user.id, record, "issued");
+
+      return interaction.reply({
+        content: `Promoted ${user} with ${role}. Case #${record.id}.`
+      });
     }
 
     // MODERATION COMMANDS
