@@ -538,7 +538,7 @@ registerCommands().catch(error => {
   process.exit(1);
 });
 client.on("error", console.error);
-
+console.log("Attempting Discord login...", TOKEN ? "Token found" : "Token missing");
 client.login(TOKEN).catch(error => {
   console.error("Discord login failed:", error);
 });
