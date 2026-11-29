@@ -537,4 +537,8 @@ registerCommands().catch(error => {
   console.error("Slash command registration failed:", error);
   process.exit(1);
 });
-client.login(TOKEN);
+client.on("error", console.error);
+
+client.login(TOKEN).catch(error => {
+  console.error("Discord login failed:", error);
+});
