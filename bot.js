@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const {
@@ -14,6 +15,8 @@ const {
   ButtonBuilder,
   ButtonStyle,
   StringSelectMenuBuilder,
+  RoleSelectMenuBuilder,
+  ChannelSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -50,15 +53,14 @@ function loadDB() {
 }
 
 const db = loadDB();
+const pendingTicketOptions = new Map();
 
 function saveDB() {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 }
 
 function getConfig(guildId) {
-  if (!db.guilds[guildId]) {
-    db.guilds[guildId] = {};
-  }
+  if (!db.guilds[guildId]) db.guilds[guildId] = {};
 
   const config = db.guilds[guildId];
 
@@ -85,11 +87,20 @@ function getConfig(guildId) {
 
   for (const [key, value] of Object.entries(defaults)) {
     if (config[key] === undefined) {
-      config[key] = value;
+      config[key] = Array.isArray(value) ? [] :
+        value && typeof value === "object" ? { ...value } : value;
     }
   }
 
-  saveDB();
+  config.strikeRoles ||= {};
+  config.strikeRoles["strike 1"] ??= null;
+  config.strikeRoles["strike 2"] ??= null;
+  config.strikeRoles["strike 3"] ??= null;
+  config.ticketOptions ||= [];
+  config.removalRoleIds ||= [];
+  config.restorableRoleIds ||= [];
+  config.terminationRoleIds ||= [];
+
   return config;
 }
 
@@ -144,7 +155,6 @@ function makeCase(guildId, type, userId, moderatorId, reason, extra = {}) {
 
   db.cases.push(record);
   saveDB();
-
   return record;
 }
 
@@ -176,26 +186,10 @@ function caseEmbed(record, title = `Case #${record.id}`) {
 // =====================================
 
 const priorities = {
-  low: {
-    emoji: "🔵",
-    color: 0x3498db,
-    label: "Low",
-  },
-  normal: {
-    emoji: "🟢",
-    color: 0x2ecc71,
-    label: "Normal",
-  },
-  high: {
-    emoji: "🟡",
-    color: 0xf1c40f,
-    label: "High",
-  },
-  urgent: {
-    emoji: "🔴",
-    color: 0xe74c3c,
-    label: "Urgent",
-  },
+  low: { emoji: "🔵", color: 0x3498db, label: "Low" },
+  normal: { emoji: "🟢", color: 0x2ecc71, label: "Normal" },
+  high: { emoji: "🟡", color: 0xf1c40f, label: "High" },
+  urgent: { emoji: "🔴", color: 0xe74c3c, label: "Urgent" },
 };
 
 function ticketEmbed(ticket) {
@@ -222,7 +216,6 @@ function ticketButtons() {
       .setLabel("Claim")
       .setEmoji("🙋")
       .setStyle(ButtonStyle.Primary),
-
     new ButtonBuilder()
       .setCustomId("ticket_close")
       .setLabel("Close")
@@ -266,9 +259,7 @@ async function createTicket(interaction, option) {
     });
   }
 
-  const staffRole = await interaction.guild.roles
-    .fetch(option.roleId)
-    .catch(() => null);
+  const staffRole = await interaction.guild.roles.fetch(option.roleId).catch(() => null);
 
   if (!staffRole) {
     return interaction.reply({
@@ -282,11 +273,8 @@ async function createTicket(interaction, option) {
       .toLowerCase()
       .replace(/[^a-z0-9-]/g, "")
       .slice(0, 90),
-
     type: ChannelType.GuildText,
-
     parent: config.ticketCategoryId || undefined,
-
     permissionOverwrites: [
       {
         id: interaction.guild.roles.everyone.id,
@@ -372,7 +360,6 @@ async function closeTicket(interaction, ticket) {
   ticket.status = "closed";
   ticket.closedBy = interaction.user.id;
   ticket.closedAt = Date.now();
-
   saveDB();
 
   await sendLog(
@@ -402,7 +389,7 @@ async function closeTicket(interaction, ticket) {
 }
 
 // =====================================
-// SETUP MENU
+// SETUP MENU AND SELECTORS
 // =====================================
 
 function setupMenu() {
@@ -411,53 +398,168 @@ function setupMenu() {
       .setCustomId("setup_menu")
       .setPlaceholder("Choose what you want to configure")
       .addOptions(
-        {
-          label: "Ticket Settings",
-          description: "Configure ticket options, roles, and channels",
-          value: "tickets",
-          emoji: "🎫",
-        },
-        {
-          label: "Staff Roles",
-          description: "Configure staff and void permissions",
-          value: "roles",
-          emoji: "👥",
-        },
-        {
-          label: "Log Channels",
-          description: "Configure moderation and activity logs",
-          value: "logs",
-          emoji: "📋",
-        },
-        {
-          label: "Strike Roles",
-          description: "Configure strike 1, 2, and 3 roles",
-          value: "strikes",
-          emoji: "⚠️",
-        }
+        { label: "Ticket Settings", description: "Configure ticket options and channels", value: "tickets", emoji: "🎫" },
+        { label: "Staff Roles", description: "Configure staff and authorization roles", value: "roles", emoji: "👥" },
+        { label: "Log Channels", description: "Configure log channels", value: "logs", emoji: "📋" },
+        { label: "Strike Roles", description: "Configure strike roles", value: "strikes", emoji: "⚠️" }
       )
   );
 }
 
-function makeModal(id, title, fields) {
-  const modal = new ModalBuilder()
-    .setCustomId(id)
-    .setTitle(title);
+function backButton() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("setup_back")
+      .setLabel("Back to Setup")
+      .setStyle(ButtonStyle.Secondary)
+  );
+}
 
-  for (const field of fields) {
-    const input = new TextInputBuilder()
-      .setCustomId(field.id)
-      .setLabel(field.label)
-      .setStyle(field.multiline ? TextInputStyle.Paragraph : TextInputStyle.Short)
-      .setRequired(false)
-      .setPlaceholder(field.placeholder || "Leave blank to keep the current setting");
+function rolePicker(customId, placeholder, multiple = false) {
+  return new ActionRowBuilder().addComponents(
+    new RoleSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(placeholder)
+      .setMinValues(1)
+      .setMaxValues(multiple ? 25 : 1)
+  );
+}
 
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(input)
-    );
+function channelPicker(customId, placeholder, category = false) {
+  return new ActionRowBuilder().addComponents(
+    new ChannelSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(placeholder)
+      .setMinValues(1)
+      .setMaxValues(1)
+      .setChannelTypes(
+        category ? [ChannelType.GuildCategory] : [ChannelType.GuildText]
+      )
+  );
+}
+
+function ticketSetupComponents() {
+  return [
+    channelPicker("setup_ticket_category", "Select ticket category", true),
+    channelPicker("setup_ticket_panel", "Select ticket panel channel"),
+    channelPicker("setup_ticket_logs", "Select ticket log channel"),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("ticket_option_add")
+        .setLabel("Add option")
+        .setEmoji("➕")
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId("setup_back")
+        .setLabel("Back to Setup")
+        .setStyle(ButtonStyle.Secondary)
+    ),
+  ];
+}
+
+function ticketOptionsDescription(config) {
+  if (!config.ticketOptions.length) {
+    return "No ticket options yet. Click **Add option** to create one.";
   }
 
-  return modal;
+  return config.ticketOptions.map((option, index) =>
+    `**${index + 1}. ${option.name}**\n${option.description}\nStaff role: <@&${option.roleId}>`
+  ).join("\n\n");
+}
+
+function setupSectionMessage(section, config) {
+  if (section === "tickets") {
+    return {
+      content:
+        "**Vanta Systems — Ticket Configuration**\n" +
+        `Category: ${config.ticketCategoryId ? `<#${config.ticketCategoryId}>` : "Not set"}\n` +
+        `Panel channel: ${config.ticketPanelChannelId ? `<#${config.ticketPanelChannelId}>` : "Not set"}\n` +
+        `Log channel: ${config.ticketLogChannelId ? `<#${config.ticketLogChannelId}>` : "Not set"}\n\n` +
+        `**Ticket Options**\n${ticketOptionsDescription(config)}\n\n` +
+        "Use the selectors to choose channels, or click **Add option** to create a ticket department.",
+      components: ticketSetupComponents(),
+    };
+  }
+
+  if (section === "roles") {
+    return {
+      content:
+        "**Vanta Systems — Staff Roles**\n" +
+        `Staff role: ${config.staffRoleId ? `<@&${config.staffRoleId}>` : "Not set"}\n` +
+        `Void authorization: ${config.voidRoleId ? `<@&${config.voidRoleId}>` : "Not set"}\n\n` +
+        `Suspension removal roles: ${config.removalRoleIds.map(id => `<@&${id}>`).join(", ") || "None"}\n` +
+        `Restorable roles: ${config.restorableRoleIds.map(id => `<@&${id}>`).join(", ") || "None"}\n` +
+        `Termination roles: ${config.terminationRoleIds.map(id => `<@&${id}>`).join(", ") || "None"}\n\n` +
+        "Choose a selector below to configure each setting.",
+      components: [
+        rolePicker("setup_role_staff", "Select staff role"),
+        rolePicker("setup_role_void", "Select void authorization role"),
+        rolePicker("setup_role_removal", "Select suspension removal roles", true),
+        rolePicker("setup_role_restorable", "Select restorable roles", true),
+        rolePicker("setup_role_termination", "Select termination roles", true),
+      ],
+    };
+  }
+
+  if (section === "logs") {
+    return {
+      content:
+        "**Vanta Systems — Log Channels**\n" +
+        `Infraction logs: ${config.infractionLogChannelId ? `<#${config.infractionLogChannelId}>` : "Not set"}\n` +
+        `Promotion logs: ${config.promotionLogChannelId ? `<#${config.promotionLogChannelId}>` : "Not set"}\n` +
+        `Moderation logs: ${config.moderationLogChannelId ? `<#${config.moderationLogChannelId}>` : "Not set"}\n` +
+        `Security logs: ${config.securityLogChannelId ? `<#${config.securityLogChannelId}>` : "Not set"}\n\n` +
+        "Select a channel below to configure it.",
+      components: [
+        channelPicker("setup_channel_infraction", "Select infraction log channel"),
+        channelPicker("setup_channel_promotion", "Select promotion log channel"),
+        channelPicker("setup_channel_moderation", "Select moderation log channel"),
+        channelPicker("setup_channel_security", "Select security log channel"),
+        backButton(),
+      ],
+    };
+  }
+
+  return {
+    content:
+      "**Vanta Systems — Strike Roles**\n" +
+      `Strike 1: ${config.strikeRoles["strike 1"] ? `<@&${config.strikeRoles["strike 1"]}>` : "Not set"}\n` +
+      `Strike 2: ${config.strikeRoles["strike 2"] ? `<@&${config.strikeRoles["strike 2"]}>` : "Not set"}\n` +
+      `Strike 3: ${config.strikeRoles["strike 3"] ? `<@&${config.strikeRoles["strike 3"]}>` : "Not set"}\n\n` +
+      "Choose the role for each strike level.",
+    components: [
+      rolePicker("setup_strike_1", "Select Strike 1 role"),
+      rolePicker("setup_strike_2", "Select Strike 2 role"),
+      rolePicker("setup_strike_3", "Select Strike 3 role"),
+      backButton(),
+    ],
+  };
+}
+
+function addTicketOptionModal() {
+  return new ModalBuilder()
+    .setCustomId("ticket_option_modal")
+    .setTitle("Add Ticket Option")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("option_name")
+          .setLabel("Option name")
+          .setPlaceholder("Example: General Support")
+          .setStyle(TextInputStyle.Short)
+          .setMaxLength(50)
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("option_description")
+          .setLabel("Option description")
+          .setPlaceholder("What does this department handle?")
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(100)
+          .setRequired(true)
+      )
+    );
 }
 
 // =====================================
@@ -476,13 +578,9 @@ const commands = [
     .addSubcommand(s =>
       s.setName("issue")
         .setDescription("Issue an infraction.")
-        .addUserOption(o =>
-          o.setName("user").setDescription("Staff member").setRequired(true)
-        )
+        .addUserOption(o => o.setName("user").setDescription("Staff member").setRequired(true))
         .addStringOption(o =>
-          o.setName("type")
-            .setDescription("Infraction type")
-            .setRequired(true)
+          o.setName("type").setDescription("Infraction type").setRequired(true)
             .addChoices(
               { name: "Warning", value: "warning" },
               { name: "Strike 1", value: "strike 1" },
@@ -492,12 +590,8 @@ const commands = [
               { name: "Termination", value: "termination" }
             )
         )
-        .addStringOption(o =>
-          o.setName("reason").setDescription("Reason").setRequired(true)
-        )
-        .addStringOption(o =>
-          o.setName("duration").setDescription("Suspension duration, e.g. 2d or 12h").setRequired(false)
-        )
+        .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(true))
+        .addStringOption(o => o.setName("duration").setDescription("Suspension duration, e.g. 2d or 12h").setRequired(false))
     ),
 
   new SlashCommandBuilder()
@@ -506,20 +600,14 @@ const commands = [
     .addSubcommand(s =>
       s.setName("history")
         .setDescription("View moderation history.")
-        .addUserOption(o =>
-          o.setName("user").setDescription("User to look up").setRequired(false)
-        )
+        .addUserOption(o => o.setName("user").setDescription("User to look up").setRequired(false))
     ),
 
   new SlashCommandBuilder()
     .setName("void")
     .setDescription("Void an infraction or promotion.")
-    .addIntegerOption(o =>
-      o.setName("case-id").setDescription("Case number").setRequired(true).setMinValue(1)
-    )
-    .addStringOption(o =>
-      o.setName("reason").setDescription("Reason for voiding").setRequired(true)
-    ),
+    .addIntegerOption(o => o.setName("case-id").setDescription("Case number").setRequired(true).setMinValue(1))
+    .addStringOption(o => o.setName("reason").setDescription("Reason for voiding").setRequired(true)),
 
   new SlashCommandBuilder()
     .setName("promotion")
@@ -527,105 +615,60 @@ const commands = [
     .addSubcommand(s =>
       s.setName("issue")
         .setDescription("Promote a staff member.")
-        .addUserOption(o =>
-          o.setName("user").setDescription("Staff member").setRequired(true)
-        )
-        .addRoleOption(o =>
-          o.setName("role").setDescription("New role").setRequired(true)
-        )
-        .addStringOption(o =>
-          o.setName("reason").setDescription("Reason").setRequired(true)
-        )
+        .addUserOption(o => o.setName("user").setDescription("Staff member").setRequired(true))
+        .addRoleOption(o => o.setName("role").setDescription("New role").setRequired(true))
+        .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(true))
     ),
 
   new SlashCommandBuilder()
     .setName("ban")
     .setDescription("Ban a member.")
-    .addUserOption(o =>
-      o.setName("user").setDescription("Member").setRequired(true)
-    )
-    .addStringOption(o =>
-      o.setName("reason").setDescription("Reason").setRequired(false)
-    ),
+    .addUserOption(o => o.setName("user").setDescription("Member").setRequired(true))
+    .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(false)),
 
   new SlashCommandBuilder()
     .setName("kick")
     .setDescription("Kick a member.")
-    .addUserOption(o =>
-      o.setName("user").setDescription("Member").setRequired(true)
-    )
-    .addStringOption(o =>
-      o.setName("reason").setDescription("Reason").setRequired(false)
-    ),
+    .addUserOption(o => o.setName("user").setDescription("Member").setRequired(true))
+    .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(false)),
 
   new SlashCommandBuilder()
     .setName("timeout")
     .setDescription("Timeout a member.")
-    .addUserOption(o =>
-      o.setName("user").setDescription("Member").setRequired(true)
-    )
-    .addStringOption(o =>
-      o.setName("duration").setDescription("Examples: 10m, 2h, 1d").setRequired(true)
-    )
-    .addStringOption(o =>
-      o.setName("reason").setDescription("Reason").setRequired(false)
-    ),
+    .addUserOption(o => o.setName("user").setDescription("Member").setRequired(true))
+    .addStringOption(o => o.setName("duration").setDescription("Examples: 10m, 2h, 1d").setRequired(true))
+    .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(false)),
 
   new SlashCommandBuilder()
     .setName("untimeout")
     .setDescription("Remove a member timeout.")
-    .addUserOption(o =>
-      o.setName("user").setDescription("Member").setRequired(true)
-    )
-    .addStringOption(o =>
-      o.setName("reason").setDescription("Reason").setRequired(false)
-    ),
+    .addUserOption(o => o.setName("user").setDescription("Member").setRequired(true))
+    .addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(false)),
 
   new SlashCommandBuilder()
     .setName("purge")
     .setDescription("Delete recent messages.")
-    .addIntegerOption(o =>
-      o.setName("amount").setDescription("1–100 messages").setRequired(true).setMinValue(1).setMaxValue(100)
-    ),
+    .addIntegerOption(o => o.setName("amount").setDescription("1–100 messages").setRequired(true).setMinValue(1).setMaxValue(100)),
 
-  new SlashCommandBuilder()
-    .setName("lock")
-    .setDescription("Lock this channel."),
-
-  new SlashCommandBuilder()
-    .setName("unlock")
-    .setDescription("Unlock this channel."),
+  new SlashCommandBuilder().setName("lock").setDescription("Lock this channel."),
+  new SlashCommandBuilder().setName("unlock").setDescription("Unlock this channel."),
 
   new SlashCommandBuilder()
     .setName("slowmode")
     .setDescription("Set channel slowmode.")
-    .addIntegerOption(o =>
-      o.setName("seconds").setDescription("0–21600 seconds").setRequired(true).setMinValue(0).setMaxValue(21600)
-    ),
+    .addIntegerOption(o => o.setName("seconds").setDescription("0–21600 seconds").setRequired(true).setMinValue(0).setMaxValue(21600)),
 
   new SlashCommandBuilder()
     .setName("ticket")
     .setDescription("Ticket system.")
-
-    .addSubcommand(s =>
-      s.setName("panel").setDescription("Post the ticket panel.")
-    )
-
-    .addSubcommand(s =>
-      s.setName("close").setDescription("Close and delete this ticket.")
-    )
-
-    .addSubcommand(s =>
-      s.setName("claim").setDescription("Claim this ticket.")
-    )
-
+    .addSubcommand(s => s.setName("panel").setDescription("Post the ticket panel."))
+    .addSubcommand(s => s.setName("close").setDescription("Close and delete this ticket."))
+    .addSubcommand(s => s.setName("claim").setDescription("Claim this ticket."))
     .addSubcommand(s =>
       s.setName("priority")
         .setDescription("Change the ticket priority.")
         .addStringOption(o =>
-          o.setName("level")
-            .setDescription("Priority level")
-            .setRequired(true)
+          o.setName("level").setDescription("Priority level").setRequired(true)
             .addChoices(
               { name: "Low", value: "low" },
               { name: "Normal", value: "normal" },
@@ -634,21 +677,15 @@ const commands = [
             )
         )
     )
-
     .addSubcommand(s =>
       s.setName("add")
         .setDescription("Add a member to this ticket.")
-        .addUserOption(o =>
-          o.setName("user").setDescription("Member to add").setRequired(true)
-        )
+        .addUserOption(o => o.setName("user").setDescription("Member to add").setRequired(true))
     )
-
     .addSubcommand(s =>
       s.setName("remove")
         .setDescription("Remove a member from this ticket.")
-        .addUserOption(o =>
-          o.setName("user").setDescription("Member to remove").setRequired(true)
-        )
+        .addUserOption(o => o.setName("user").setDescription("Member to remove").setRequired(true))
     ),
 ].map(command => command.toJSON());
 
@@ -757,211 +794,194 @@ client.on("interactionCreate", async interaction => {
   const config = getConfig(interaction.guildId);
 
   try {
-
-    // SETUP MENU
+    // OPEN SETUP
     if (interaction.isChatInputCommand() && interaction.commandName === "setup") {
       if (!isAdmin(interaction.member)) {
-        return interaction.reply({
-          content: "Administrator permission required.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
 
       return interaction.reply({
-        content: "**Vanta Systems Configuration**\nChoose a section below to configure your server.",
+        content: "**Vanta Systems Configuration**\nChoose a section below.",
         components: [setupMenu()],
         ephemeral: true,
       });
     }
 
-    // SETUP SELECT MENU
+    // SELECT SETUP SECTION
     if (interaction.isStringSelectMenu() && interaction.customId === "setup_menu") {
       if (!isAdmin(interaction.member)) {
-        return interaction.reply({
-          content: "Administrator permission required.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
 
-      const selected = interaction.values[0];
-
-      if (selected === "tickets") {
-        return interaction.showModal(makeModal(
-          "setup_tickets",
-          "Ticket Configuration",
-          [
-            {
-              id: "category",
-              label: "Ticket Category ID",
-            },
-            {
-              id: "panel",
-              label: "Ticket Panel Channel ID",
-            },
-            {
-              id: "logs",
-              label: "Ticket Log Channel ID",
-            },
-            {
-              id: "options",
-              label: "Ticket Options",
-              multiline: true,
-              placeholder: "General | ROLE_ID | General support\nStaff | ROLE_ID | Staff assistance",
-            },
-          ]
-        ));
-      }
-
-      if (selected === "roles") {
-        return interaction.showModal(makeModal(
-          "setup_roles",
-          "Staff Role Configuration",
-          [
-            { id: "staff", label: "Staff Role ID" },
-            { id: "void", label: "Void Permission Role ID" },
-            { id: "removal", label: "Removal Role IDs (comma separated)" },
-            { id: "restorable", label: "Restorable Role IDs (comma separated)" },
-            { id: "termination", label: "Termination Role IDs (comma separated)" },
-          ]
-        ));
-      }
-
-      if (selected === "logs") {
-        return interaction.showModal(makeModal(
-          "setup_logs",
-          "Log Channel Configuration",
-          [
-            { id: "infraction", label: "Infraction Log Channel ID" },
-            { id: "promotion", label: "Promotion Log Channel ID" },
-            { id: "moderation", label: "Moderation Log Channel ID" },
-            { id: "security", label: "Security Log Channel ID" },
-          ]
-        ));
-      }
-
-      if (selected === "strikes") {
-        return interaction.showModal(makeModal(
-          "setup_strikes",
-          "Strike Role Configuration",
-          [
-            { id: "strike1", label: "Strike 1 Role ID" },
-            { id: "strike2", label: "Strike 2 Role ID" },
-            { id: "strike3", label: "Strike 3 Role ID" },
-          ]
-        ));
-      }
+      return interaction.update(setupSectionMessage(interaction.values[0], config));
     }
 
-    // SETUP MODALS
-    if (interaction.isModalSubmit()) {
+    // RETURN TO SETUP HOME
+    if (interaction.isButton() && interaction.customId === "setup_back") {
       if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+      }
+
+      return interaction.update({
+        content: "**Vanta Systems Configuration**\nChoose a section below.",
+        components: [setupMenu()],
+      });
+    }
+
+    // ADD TICKET OPTION
+    if (interaction.isButton() && interaction.customId === "ticket_option_add") {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+      }
+
+      if (config.ticketOptions.length >= 25) {
+        return interaction.reply({ content: "You can only have 25 ticket options.", ephemeral: true });
+      }
+
+      return interaction.showModal(addTicketOptionModal());
+    }
+
+    // SUBMIT NEW TICKET OPTION FORM
+    if (interaction.isModalSubmit() && interaction.customId === "ticket_option_modal") {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+      }
+
+      const name = interaction.fields.getTextInputValue("option_name").trim();
+      const description = interaction.fields.getTextInputValue("option_description").trim();
+
+      if (!name || !description) {
+        return interaction.reply({ content: "Enter an option name and description.", ephemeral: true });
+      }
+
+      if (config.ticketOptions.length >= 25) {
+        return interaction.reply({ content: "You can only have 25 ticket options.", ephemeral: true });
+      }
+
+      pendingTicketOptions.set(`${interaction.guildId}:${interaction.user.id}`, {
+        name: name.slice(0, 50),
+        description: description.slice(0, 100),
+      });
+
+      return interaction.reply({
+        content: `**${name}**\n${description}\n\nNow select the staff role for this ticket option.`,
+        components: [rolePicker("ticket_option_staff_role", "Select assigned staff role")],
+        ephemeral: true,
+      });
+    }
+
+    // SELECT STAFF ROLE FOR NEW TICKET OPTION
+    if (interaction.isRoleSelectMenu() && interaction.customId === "ticket_option_staff_role") {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+      }
+
+      const key = `${interaction.guildId}:${interaction.user.id}`;
+      const pending = pendingTicketOptions.get(key);
+
+      if (!pending) {
         return interaction.reply({
-          content: "Administrator permission required.",
+          content: "That ticket option form expired. Click Add option and try again.",
           ephemeral: true,
         });
       }
 
-      if (interaction.customId === "setup_tickets") {
-        const category = interaction.fields.getTextInputValue("category").trim();
-        const panel = interaction.fields.getTextInputValue("panel").trim();
-        const logs = interaction.fields.getTextInputValue("logs").trim();
-        const optionsText = interaction.fields.getTextInputValue("options").trim();
+      config.ticketOptions.push({
+        name: pending.name,
+        description: pending.description,
+        roleId: interaction.values[0],
+      });
 
-        if (category) config.ticketCategoryId = category;
-        if (panel) config.ticketPanelChannelId = panel;
-        if (logs) config.ticketLogChannelId = logs;
+      pendingTicketOptions.delete(key);
+      saveDB();
 
-        if (optionsText) {
-          const options = optionsText.split("\n")
-            .map(line => line.split("|").map(part => part.trim()))
-            .filter(parts => parts.length >= 2 && parts[0] && parts[1])
-            .map(parts => ({
-              name: parts[0].slice(0, 100),
-              roleId: parts[1],
-              description: (parts[2] || "Open a support ticket").slice(0, 100),
-            }));
+      return interaction.update({
+        content:
+          `**Ticket option added!**\n\n` +
+          `Name: **${pending.name}**\n` +
+          `Description: ${pending.description}\n` +
+          `Staff role: <@&${interaction.values[0]}>\n\n` +
+          "You can add another option below.",
+        components: [
+          new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId("ticket_option_add")
+              .setLabel("Add option")
+              .setEmoji("➕")
+              .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId("setup_back")
+              .setLabel("Back to Setup")
+              .setStyle(ButtonStyle.Secondary)
+          ),
+        ],
+      });
+    }
 
-          if (options.length > 25) {
-            return interaction.reply({
-              content: "You can configure a maximum of 25 ticket options.",
-              ephemeral: true,
-            });
-          }
-
-          config.ticketOptions = options;
-        }
-
-        saveDB();
-
-        return interaction.reply({
-          content:
-            "Ticket settings saved.\n\n" +
-            "To configure options, use this format, one per line:\n" +
-            "`General | STAFF_ROLE_ID | General support`\n" +
-            "`Staff | STAFF_ROLE_ID | Staff assistance`\n\n" +
-            "Use `/ticket panel` to post your panel.",
-          ephemeral: true,
-        });
+    // ROLE SELECTORS
+    if (interaction.isRoleSelectMenu()) {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
 
-      if (interaction.customId === "setup_roles") {
-        const staff = interaction.fields.getTextInputValue("staff").trim();
-        const voidRole = interaction.fields.getTextInputValue("void").trim();
-        const removal = interaction.fields.getTextInputValue("removal").trim();
-        const restorable = interaction.fields.getTextInputValue("restorable").trim();
-        const termination = interaction.fields.getTextInputValue("termination").trim();
+      const id = interaction.values[0];
+      const customId = interaction.customId;
 
-        if (staff) config.staffRoleId = staff;
-        if (voidRole) config.voidRoleId = voidRole;
-        if (removal) config.removalRoleIds = removal.split(",").map(x => x.trim()).filter(Boolean);
-        if (restorable) config.restorableRoleIds = restorable.split(",").map(x => x.trim()).filter(Boolean);
-        if (termination) config.terminationRoleIds = termination.split(",").map(x => x.trim()).filter(Boolean);
+      const singleSettings = {
+        setup_role_staff: "staffRoleId",
+        setup_role_void: "voidRoleId",
+      };
 
-        saveDB();
-
-        return interaction.reply({
-          content: "Staff role settings saved.",
-          ephemeral: true,
-        });
+      if (singleSettings[customId]) {
+        config[singleSettings[customId]] = id;
+      } else if (customId === "setup_role_removal") {
+        config.removalRoleIds = interaction.values;
+      } else if (customId === "setup_role_restorable") {
+        config.restorableRoleIds = interaction.values;
+      } else if (customId === "setup_role_termination") {
+        config.terminationRoleIds = interaction.values;
+      } else if (customId === "setup_strike_1") {
+        config.strikeRoles["strike 1"] = id;
+      } else if (customId === "setup_strike_2") {
+        config.strikeRoles["strike 2"] = id;
+      } else if (customId === "setup_strike_3") {
+        config.strikeRoles["strike 3"] = id;
+      } else {
+        return;
       }
 
-      if (interaction.customId === "setup_logs") {
-        const fields = {
-          infraction: "infractionLogChannelId",
-          promotion: "promotionLogChannelId",
-          moderation: "moderationLogChannelId",
-          security: "securityLogChannelId",
-        };
+      saveDB();
 
-        for (const [field, key] of Object.entries(fields)) {
-          const value = interaction.fields.getTextInputValue(field).trim();
-          if (value) config[key] = value;
-        }
+      const section = customId.startsWith("setup_strike") ? "strikes" : "roles";
+      return interaction.update(setupSectionMessage(section, config));
+    }
 
-        saveDB();
-
-        return interaction.reply({
-          content: "Log channel settings saved.",
-          ephemeral: true,
-        });
+    // CHANNEL SELECTORS
+    if (interaction.isChannelSelectMenu()) {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
 
-      if (interaction.customId === "setup_strikes") {
-        const strike1 = interaction.fields.getTextInputValue("strike1").trim();
-        const strike2 = interaction.fields.getTextInputValue("strike2").trim();
-        const strike3 = interaction.fields.getTextInputValue("strike3").trim();
+      const channelId = interaction.values[0];
 
-        if (strike1) config.strikeRoles["strike 1"] = strike1;
-        if (strike2) config.strikeRoles["strike 2"] = strike2;
-        if (strike3) config.strikeRoles["strike 3"] = strike3;
+      const channelSettings = {
+        setup_ticket_category: "ticketCategoryId",
+        setup_ticket_panel: "ticketPanelChannelId",
+        setup_ticket_logs: "ticketLogChannelId",
+        setup_channel_infraction: "infractionLogChannelId",
+        setup_channel_promotion: "promotionLogChannelId",
+        setup_channel_moderation: "moderationLogChannelId",
+        setup_channel_security: "securityLogChannelId",
+      };
 
-        saveDB();
+      const setting = channelSettings[interaction.customId];
+      if (!setting) return;
 
-        return interaction.reply({
-          content: "Strike role settings saved.",
-          ephemeral: true,
-        });
-      }
+      config[setting] = channelId;
+      saveDB();
+
+      const section = interaction.customId.startsWith("setup_ticket") ? "tickets" : "logs";
+      return interaction.update(setupSectionMessage(section, config));
     }
 
     // TICKET OPTION SELECT
@@ -970,10 +990,7 @@ client.on("interactionCreate", async interaction => {
       const option = config.ticketOptions[index];
 
       if (!option) {
-        return interaction.reply({
-          content: "That ticket option is no longer available.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "That ticket option is no longer available.", ephemeral: true });
       }
 
       return createTicket(interaction, option);
@@ -985,20 +1002,11 @@ client.on("interactionCreate", async interaction => {
 
       if (interaction.customId === "ticket_claim") {
         if (!ticket || ticket.status !== "open") {
-          return interaction.reply({
-            content: "This is not an open ticket.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "This is not an open ticket.", ephemeral: true });
         }
 
-        if (
-          !isAdmin(interaction.member) &&
-          !hasRole(interaction.member, ticket.staffRoleId)
-        ) {
-          return interaction.reply({
-            content: "Only this ticket's assigned staff can claim it.",
-            ephemeral: true,
-          });
+        if (!isAdmin(interaction.member) && !hasRole(interaction.member, ticket.staffRoleId)) {
+          return interaction.reply({ content: "Only this ticket's assigned staff can claim it.", ephemeral: true });
         }
 
         if (ticket.claimedBy) {
@@ -1016,18 +1024,12 @@ client.on("interactionCreate", async interaction => {
           components: [ticketButtons()],
         });
 
-        return interaction.reply({
-          content: `You claimed this ticket.`,
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You claimed this ticket.", ephemeral: true });
       }
 
       if (interaction.customId === "ticket_close") {
         if (!ticket || ticket.status !== "open") {
-          return interaction.reply({
-            content: "This is not an open ticket.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "This is not an open ticket.", ephemeral: true });
         }
 
         return closeTicket(interaction, ticket);
@@ -1038,24 +1040,17 @@ client.on("interactionCreate", async interaction => {
 
     const command = interaction.commandName;
 
-    // SETUP IS HANDLED ABOVE
-
+    // INFRACTIONS
     if (command === "infraction") {
       if (!isStaff(interaction.member, config)) {
-        return interaction.reply({
-          content: "You need the configured staff role.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You need the configured staff role.", ephemeral: true });
       }
 
       const user = interaction.options.getUser("user");
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
 
       if (!member) {
-        return interaction.reply({
-          content: "That member is not in this server.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "That member is not in this server.", ephemeral: true });
       }
 
       const type = interaction.options.getString("type");
@@ -1084,9 +1079,7 @@ client.on("interactionCreate", async interaction => {
           )
           .map(role => role.id);
 
-        const removeIds = config.removalRoleIds.filter(id =>
-          member.roles.cache.has(id)
-        );
+        const removeIds = config.removalRoleIds.filter(id => member.roles.cache.has(id));
 
         if (removeIds.length) {
           await member.roles.remove(removeIds, `Suspended: ${reason}`);
@@ -1094,12 +1087,10 @@ client.on("interactionCreate", async interaction => {
       }
 
       if (type === "termination") {
-        const removeIds = [
-          ...new Set([
-            ...config.removalRoleIds,
-            ...config.terminationRoleIds,
-          ]),
-        ].filter(id => member.roles.cache.has(id));
+        const removeIds = [...new Set([
+          ...config.removalRoleIds,
+          ...config.terminationRoleIds,
+        ])].filter(id => member.roles.cache.has(id));
 
         if (removeIds.length) {
           await member.roles.remove(removeIds, `Terminated: ${reason}`);
@@ -1108,7 +1099,6 @@ client.on("interactionCreate", async interaction => {
 
       if (type.startsWith("strike")) {
         const strikeRole = config.strikeRoles[type];
-
         if (strikeRole) {
           await member.roles.add(strikeRole, `Issued ${type}: ${reason}`).catch(() => {});
         }
@@ -1120,11 +1110,7 @@ client.on("interactionCreate", async interaction => {
         user.id,
         interaction.user.id,
         reason,
-        {
-          expiresAt,
-          restoreRoleIds,
-          duration: duration || null,
-        }
+        { expiresAt, restoreRoleIds, duration: duration || null }
       );
 
       await sendLog(
@@ -1133,17 +1119,13 @@ client.on("interactionCreate", async interaction => {
         caseEmbed(record, "Infraction Issued")
       );
 
-      return interaction.reply({
-        content: `Issued **${type}** to ${user}. Case #${record.id}.`,
-      });
+      return interaction.reply({ content: `Issued **${type}** to ${user}. Case #${record.id}.` });
     }
 
+    // MODERATION HISTORY
     if (command === "moderation") {
       if (!isStaff(interaction.member, config)) {
-        return interaction.reply({
-          content: "You need the configured staff role.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You need the configured staff role.", ephemeral: true });
       }
 
       const user = interaction.options.getUser("user");
@@ -1157,13 +1139,10 @@ client.on("interactionCreate", async interaction => {
         .reverse();
 
       if (!records.length) {
-        return interaction.reply({
-          content: "No records found.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "No records found.", ephemeral: true });
       }
 
-      const embed = new EmbedBuilder()
+      const historyEmbed = new EmbedBuilder()
         .setTitle("Moderation History")
         .setColor(0x2878d0)
         .setDescription(
@@ -1172,40 +1151,28 @@ client.on("interactionCreate", async interaction => {
           ).join("\n\n")
         );
 
-      return interaction.reply({
-        embeds: [embed],
-        ephemeral: true,
-      });
+      return interaction.reply({ embeds: [historyEmbed], ephemeral: true });
     }
 
+    // VOID CASE
     if (command === "void") {
       if (!canVoid(interaction.member, config)) {
-        return interaction.reply({
-          content: "You are not allowed to void cases.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You are not allowed to void cases.", ephemeral: true });
       }
 
       const id = interaction.options.getInteger("case-id");
       const reason = interaction.options.getString("reason");
 
       const record = db.cases.find(caseRecord =>
-        caseRecord.id === id &&
-        caseRecord.guildId === interaction.guildId
+        caseRecord.id === id && caseRecord.guildId === interaction.guildId
       );
 
       if (!record) {
-        return interaction.reply({
-          content: "Case not found.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "Case not found.", ephemeral: true });
       }
 
       if (record.voided) {
-        return interaction.reply({
-          content: "That case is already voided.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "That case is already voided.", ephemeral: true });
       }
 
       record.voided = true;
@@ -1213,9 +1180,7 @@ client.on("interactionCreate", async interaction => {
       record.voidedBy = interaction.user.id;
 
       if (record.type === "suspend" || record.type === "termination") {
-        const member = await interaction.guild.members
-          .fetch(record.userId)
-          .catch(() => null);
+        const member = await interaction.guild.members.fetch(record.userId).catch(() => null);
 
         if (member) {
           for (const roleId of record.restoreRoleIds || []) {
@@ -1241,14 +1206,14 @@ client.on("interactionCreate", async interaction => {
         const roleId = config.strikeRoles[record.type];
 
         if (!another && roleId) {
-          const member = await interaction.guild.members
-            .fetch(record.userId)
-            .catch(() => null);
-
-          if (member) {
-            await member.roles.remove(roleId).catch(() => {});
-          }
+          const member = await interaction.guild.members.fetch(record.userId).catch(() => null);
+          if (member) await member.roles.remove(roleId).catch(() => {});
         }
+      }
+
+      if (record.type === "promotion" && record.roleId) {
+        const member = await interaction.guild.members.fetch(record.userId).catch(() => null);
+        if (member) await member.roles.remove(record.roleId).catch(() => {});
       }
 
       saveDB();
@@ -1263,32 +1228,23 @@ client.on("interactionCreate", async interaction => {
           .setTimestamp()
       );
 
-      return interaction.reply({
-        content: `Case #${id} has been voided.`,
-      });
+      return interaction.reply({ content: `Case #${id} has been voided.` });
     }
 
+    // PROMOTION
     if (command === "promotion") {
       if (!isStaff(interaction.member, config)) {
-        return interaction.reply({
-          content: "You need the configured staff role.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You need the configured staff role.", ephemeral: true });
       }
 
       const user = interaction.options.getUser("user");
       const role = interaction.options.getRole("role");
       const reason = interaction.options.getString("reason");
 
-      const member = await interaction.guild.members
-        .fetch(user.id)
-        .catch(() => null);
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
 
       if (!member) {
-        return interaction.reply({
-          content: "That member is not in this server.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "That member is not in this server.", ephemeral: true });
       }
 
       await member.roles.add(role, `Promotion: ${reason}`);
@@ -1308,21 +1264,12 @@ client.on("interactionCreate", async interaction => {
         caseEmbed(record, "Promotion Issued")
       );
 
-      return interaction.reply({
-        content: `Promoted ${user} with ${role}. Case #${record.id}.`,
-      });
+      return interaction.reply({ content: `Promoted ${user} with ${role}. Case #${record.id}.` });
     }
 
     // MODERATION COMMANDS
     const moderationCommands = [
-      "ban",
-      "kick",
-      "timeout",
-      "untimeout",
-      "purge",
-      "lock",
-      "unlock",
-      "slowmode",
+      "ban", "kick", "timeout", "untimeout", "purge", "lock", "unlock", "slowmode",
     ];
 
     if (moderationCommands.includes(command)) {
@@ -1330,10 +1277,7 @@ client.on("interactionCreate", async interaction => {
         !interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers) &&
         !interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
       ) {
-        return interaction.reply({
-          content: "You need moderation permissions to use this command.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "You need moderation permissions to use this command.", ephemeral: true });
       }
 
       let description = `${interaction.user} used /${command}`;
@@ -1342,15 +1286,10 @@ client.on("interactionCreate", async interaction => {
       const reason = interaction.options.getString("reason") || "No reason provided.";
 
       if (["ban", "kick", "timeout", "untimeout"].includes(command)) {
-        const member = await interaction.guild.members
-          .fetch(user.id)
-          .catch(() => null);
+        const member = await interaction.guild.members.fetch(user.id).catch(() => null);
 
         if (!member) {
-          return interaction.reply({
-            content: "Member not found in this server.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "Member not found in this server.", ephemeral: true });
         }
 
         if (command === "ban") await member.ban({ reason });
@@ -1360,18 +1299,13 @@ client.on("interactionCreate", async interaction => {
           const ms = durationMs(interaction.options.getString("duration"));
 
           if (!ms || ms > 28 * 86400000) {
-            return interaction.reply({
-              content: "Use a valid duration up to 28 days.",
-              ephemeral: true,
-            });
+            return interaction.reply({ content: "Use a valid duration up to 28 days.", ephemeral: true });
           }
 
           await member.timeout(ms, reason);
         }
 
-        if (command === "untimeout") {
-          await member.timeout(null, reason);
-        }
+        if (command === "untimeout") await member.timeout(null, reason);
 
         description += `\nTarget: ${user}\nReason: ${reason}`;
       }
@@ -1380,10 +1314,7 @@ client.on("interactionCreate", async interaction => {
         const amount = interaction.options.getInteger("amount");
         const deleted = await interaction.channel.bulkDelete(amount, true);
 
-        return interaction.reply({
-          content: `Deleted ${deleted.size} messages.`,
-          ephemeral: true,
-        });
+        return interaction.reply({ content: `Deleted ${deleted.size} messages.`, ephemeral: true });
       }
 
       if (command === "lock" || command === "unlock") {
@@ -1398,7 +1329,6 @@ client.on("interactionCreate", async interaction => {
 
       if (command === "slowmode") {
         const seconds = interaction.options.getInteger("seconds");
-
         await interaction.channel.setRateLimitPerUser(seconds);
         description += `\nSlowmode: ${seconds} seconds`;
       }
@@ -1413,10 +1343,7 @@ client.on("interactionCreate", async interaction => {
           .setTimestamp()
       );
 
-      return interaction.reply({
-        content: `Successfully ran /${command}.`,
-        ephemeral: true,
-      });
+      return interaction.reply({ content: `Successfully ran /${command}.`, ephemeral: true });
     }
 
     // TICKET COMMANDS
@@ -1425,17 +1352,11 @@ client.on("interactionCreate", async interaction => {
 
       if (sub === "panel") {
         if (!isStaff(interaction.member, config)) {
-          return interaction.reply({
-            content: "You need the configured staff role.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "You need the configured staff role.", ephemeral: true });
         }
 
         if (!config.ticketOptions.length) {
-          return interaction.reply({
-            content: "Configure your ticket options first using `/setup`.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "Configure ticket options first using `/setup`.", ephemeral: true });
         }
 
         const panelChannel = config.ticketPanelChannelId
@@ -1443,10 +1364,7 @@ client.on("interactionCreate", async interaction => {
           : interaction.channel;
 
         if (!panelChannel || !panelChannel.isTextBased()) {
-          return interaction.reply({
-            content: "Your configured ticket panel channel could not be found.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "Your configured ticket panel channel could not be found.", ephemeral: true });
         }
 
         await panelChannel.send({
@@ -1459,34 +1377,23 @@ client.on("interactionCreate", async interaction => {
           components: [ticketPanel(config)],
         });
 
-        return interaction.reply({
-          content: `Ticket panel posted in ${panelChannel}.`,
-          ephemeral: true,
-        });
+        return interaction.reply({ content: `Ticket panel posted in ${panelChannel}.`, ephemeral: true });
       }
 
       const ticket = db.tickets[interaction.channelId];
 
       if (!ticket || ticket.status !== "open") {
-        return interaction.reply({
-          content: "This command must be used in an open ticket.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "This command must be used in an open ticket.", ephemeral: true });
       }
 
       const isTicketStaff =
         isAdmin(interaction.member) ||
         hasRole(interaction.member, ticket.staffRoleId);
 
-      if (sub === "close") {
-        return closeTicket(interaction, ticket);
-      }
+      if (sub === "close") return closeTicket(interaction, ticket);
 
       if (!isTicketStaff) {
-        return interaction.reply({
-          content: "Only this ticket's assigned staff can use this command.",
-          ephemeral: true,
-        });
+        return interaction.reply({ content: "Only this ticket's assigned staff can use this command.", ephemeral: true });
       }
 
       if (sub === "claim") {
@@ -1500,9 +1407,7 @@ client.on("interactionCreate", async interaction => {
         ticket.claimedBy = interaction.user.id;
         saveDB();
 
-        const message = await interaction.channel.messages
-          .fetch(ticket.messageId)
-          .catch(() => null);
+        const message = await interaction.channel.messages.fetch(ticket.messageId).catch(() => null);
 
         if (message) {
           await message.edit({
@@ -1511,9 +1416,7 @@ client.on("interactionCreate", async interaction => {
           });
         }
 
-        return interaction.reply({
-          content: "You claimed this ticket.",
-        });
+        return interaction.reply({ content: "You claimed this ticket." });
       }
 
       if (sub === "priority") {
@@ -1522,9 +1425,7 @@ client.on("interactionCreate", async interaction => {
         ticket.priority = level;
         saveDB();
 
-        const message = await interaction.channel.messages
-          .fetch(ticket.messageId)
-          .catch(() => null);
+        const message = await interaction.channel.messages.fetch(ticket.messageId).catch(() => null);
 
         if (message) {
           await message.edit({
@@ -1547,24 +1448,16 @@ client.on("interactionCreate", async interaction => {
           ReadMessageHistory: true,
         });
 
-        return interaction.reply({
-          content: `Added ${target} to the ticket.`,
-        });
+        return interaction.reply({ content: `Added ${target} to the ticket.` });
       }
 
       if (sub === "remove") {
         if (target.id === ticket.userId) {
-          return interaction.reply({
-            content: "You cannot remove the ticket creator.",
-            ephemeral: true,
-          });
+          return interaction.reply({ content: "You cannot remove the ticket creator.", ephemeral: true });
         }
 
         await interaction.channel.permissionOverwrites.delete(target.id).catch(() => {});
-
-        return interaction.reply({
-          content: `Removed ${target} from the ticket.`,
-        });
+        return interaction.reply({ content: `Removed ${target} from the ticket.` });
       }
     }
 
@@ -1601,10 +1494,7 @@ async function registerCommands() {
 
 client.on("error", console.error);
 
-console.log(
-  "Attempting Discord login...",
-  TOKEN ? "Token found" : "Token missing"
-);
+console.log("Attempting Discord login...", TOKEN ? "Token found" : "Token missing");
 
 client.login(TOKEN).catch(error => {
   console.error("Discord login failed:", error);
