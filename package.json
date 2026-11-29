@@ -1,7 +1,7 @@
 {
-  "name": "bad-games-systems",
+  "name": "vanta-systems",
   "version": "1.0.0",
-  "description": "Discord moderation, staff infraction, promotion, and ticket bot",
+  "description": "Vanta Systems Discord Bot",
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js"
