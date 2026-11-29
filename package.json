@@ -1,0 +1,16 @@
+{
+  "name": "bad-games-systems",
+  "version": "1.0.0",
+  "description": "Discord moderation, staff infraction, promotion, and ticket bot",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "dependencies": {
+    "discord.js": "^14.19.3",
+    "dotenv": "^16.4.7"
+  }
+}
