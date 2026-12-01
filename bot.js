@@ -504,7 +504,6 @@ function backButton() {
       .setMinValues(1)
       .setMaxValues(multiple ? 25 : 1)
   );
-}
 
 function channelPicker(customId, placeholder, category = false) {
   return new ActionRowBuilder().addComponents(
