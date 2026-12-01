@@ -1,3 +1,4 @@
+```js
 require("dotenv").config();
 
 const {
@@ -497,6 +498,8 @@ function backButton() {
       .setStyle(ButtonStyle.Secondary)
   );
 }
+
+function rolePicker(customId, placeholder, multiple = false) {
   return new ActionRowBuilder().addComponents(
     new RoleSelectMenuBuilder()
       .setCustomId(customId)
@@ -504,6 +507,7 @@ function backButton() {
       .setMinValues(1)
       .setMaxValues(multiple ? 25 : 1)
   );
+}
 
 function channelPicker(customId, placeholder, category = false) {
   return new ActionRowBuilder().addComponents(
@@ -517,7 +521,6 @@ function channelPicker(customId, placeholder, category = false) {
       )
   );
 }
-
 // UPDATED: ticket settings now includes a remove-option dropdown.
 function ticketSetupComponents(config) {
   const components = [
@@ -999,7 +1002,6 @@ client.on("guildMemberRemove", async member => {
       .setTimestamp()
   );
 });
-
 // =====================================
 // INTERACTIONS
 // =====================================
@@ -1468,6 +1470,103 @@ client.on("interactionCreate", async interaction => {
 
     const command = interaction.commandName;
 
+    // TICKET SLASH COMMANDS
+    if (command === "ticket") {
+      const subcommand = interaction.options.getSubcommand();
+      const ticket = db.tickets[interaction.channelId];
+
+      if (subcommand === "panel") {
+        if (!isAdmin(interaction.member)) {
+          return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+        }
+        if (!config.ticketPanelChannelId) {
+          return interaction.reply({ content: "Set the ticket panel channel in `/setup` first.", ephemeral: true });
+        }
+        if (!config.ticketOptions.length) {
+          return interaction.reply({ content: "Add at least one ticket option in `/setup` → Ticket Settings first.", ephemeral: true });
+        }
+
+        const panelChannel = await interaction.guild.channels.fetch(config.ticketPanelChannelId).catch(() => null);
+        if (!panelChannel || !panelChannel.isTextBased() || !panelChannel.send) {
+          return interaction.reply({ content: "The configured ticket panel channel could not be found.", ephemeral: true });
+        }
+
+        const panelEmbed = new EmbedBuilder()
+          .setColor(0x2878d0)
+          .setTitle("Vanta Systems | Support")
+          .setDescription("Choose a department from the menu below to open a support ticket.")
+          .setTimestamp();
+
+        await panelChannel.send({ embeds: [panelEmbed], components: [ticketPanel(config)] });
+                return interaction.reply({ content: `Ticket panel posted in ${panelChannel}.`, ephemeral: true });
+      }
+
+      if (!ticket || ticket.status !== "open") {
+        return interaction.reply({ content: "This command can only be used inside an open ticket.", ephemeral: true });
+      }
+
+      if (subcommand === "claim") {
+        if (!isAdmin(interaction.member) && !hasRole(interaction.member, ticket.staffRoleId)) {
+          return interaction.reply({ content: "Only this ticket's assigned staff can claim it.", ephemeral: true });
+        }
+        if (ticket.claimedBy) {
+          return interaction.reply({ content: `This ticket has already been claimed by <@${ticket.claimedBy}>.`, ephemeral: true });
+        }
+        ticket.claimedBy = interaction.user.id;
+        saveDB();
+        const ticketMessage = ticket.messageId
+          ? await interaction.channel.messages.fetch(ticket.messageId).catch(() => null)
+          : null;
+        if (ticketMessage) {
+          await ticketMessage.edit({ embeds: [ticketEmbed(ticket)], components: [ticketButtons()] });
+        }
+        return interaction.reply({ content: "You claimed this ticket.", ephemeral: true });
+      }
+
+      if (subcommand === "close") return closeTicket(interaction, ticket);
+
+      if (subcommand === "priority") {
+        if (!isAdmin(interaction.member) && !hasRole(interaction.member, ticket.staffRoleId)) {
+          return interaction.reply({ content: "Only this ticket's assigned staff can change its priority.", ephemeral: true });
+        }
+        ticket.priority = interaction.options.getString("level");
+        saveDB();
+        const ticketMessage = ticket.messageId
+          ? await interaction.channel.messages.fetch(ticket.messageId).catch(() => null)
+          : null;
+        if (ticketMessage) {
+          await ticketMessage.edit({ embeds: [ticketEmbed(ticket)], components: [ticketButtons()] });
+        }
+        return interaction.reply({ content: `Ticket priority set to **${priorities[ticket.priority].label}**.`, ephemeral: true });
+      }
+
+      if (subcommand === "add" || subcommand === "remove") {
+        if (!isAdmin(interaction.member) && !hasRole(interaction.member, ticket.staffRoleId)) {
+          return interaction.reply({ content: "Only this ticket's assigned staff can manage ticket members.", ephemeral: true });
+        }
+        const user = interaction.options.getUser("user");
+        const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+        if (!member) {
+          return interaction.reply({ content: "That member could not be found in this server.", ephemeral: true });
+        }
+        if (subcommand === "add") {
+          await interaction.channel.permissionOverwrites.edit(member.id, {
+            ViewChannel: true, SendMessages: true, ReadMessageHistory: true,
+          });
+          return interaction.reply({ content: `Added ${user} to this ticket.`, ephemeral: true });
+        }
+        if (user.id === ticket.userId) {
+          return interaction.reply({ content: "You cannot remove the ticket creator.", ephemeral: true });
+        }
+        await interaction.channel.permissionOverwrites.delete(member.id).catch(async () => {
+          await interaction.channel.permissionOverwrites.edit(member.id, {
+            ViewChannel: false, SendMessages: false, ReadMessageHistory: false,
+          });
+        });
+        return interaction.reply({ content: `Removed ${user} from this ticket.`, ephemeral: true });
+      }
+    }
+
     if (command === "shop") {
       if (!config.shopProducts.length) {
         return interaction.reply({ content: "The shop is empty right now.", ephemeral: true });
@@ -1818,442 +1917,26 @@ client.on("interactionCreate", async interaction => {
 
       return interaction.reply({ content: `Successfully ran /${command}.`, ephemeral: true });
     }
-          return interaction.reply({
-        content: "**Vanta Systems Configuration**\nChoose a section below.",
-        components: [setupMenu()],
-        ephemeral: true,
-      });
-    }
 
-    // SELECT SETUP SECTION
-    if (interaction.isStringSelectMenu() && interaction.customId === "setup_menu") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
+  } catch (error) {
+    console.error("Interaction handler error:", error);
 
-      return interaction.update(setupSectionMessage(interaction.values[0], config));
-    }
+    const response = {
+      content: "Something went wrong while processing that interaction. Check the bot console for details.",
+      ephemeral: true,
+    };
 
-    // RETURN TO SETUP HOME
-    if (interaction.isButton() && interaction.customId === "setup_back") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      return interaction.update({
-        content: "**Vanta Systems Configuration**\nChoose a section below.",
-        components: [setupMenu()],
-      });
-    }
-
-    // DELETE SHOP PRODUCT
-    if (interaction.isStringSelectMenu() && interaction.customId === "shop_product_delete_select") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-      const productIndex = Number(interaction.values[0]);
-      if (!Number.isInteger(productIndex) || productIndex < 0 || productIndex >= config.shopProducts.length) {
-        return interaction.reply({ content: "That product could not be found. Reopen Shop Settings and try again.", ephemeral: true });
-      }
-      const [removedProduct] = config.shopProducts.splice(productIndex, 1);
-      saveDB();
-      const updated = setupSectionMessage("shop", config);
-      return interaction.update({
-        ...updated,
-        content: updated.content + `\n\nDeleted **${safeText(removedProduct.name, 80)}**.`,
-      });
-    }
-
-    // DELETE TICKET OPTION — NEW
-    if (interaction.isStringSelectMenu() && interaction.customId === "ticket_option_delete_select") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      const index = Number(interaction.values[0]);
-
-      if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= config.ticketOptions.length
-      ) {
-        return interaction.reply({
-          content: "That ticket option could not be found. Reopen Ticket Settings and try again.",
-          ephemeral: true,
-        });
-      }
-
-      const [removed] = config.ticketOptions.splice(index, 1);
-      saveDB();
-
-      const updated = setupSectionMessage("tickets", config);
-
-      return interaction.update({
-        ...updated,
-        content: updated.content + `\n\nSuccessfully removed **${safeText(removed.name, 80)}**.`,
-      });
-    }
-
-    // ADD SHOP PRODUCT
-    if (interaction.isButton() && interaction.customId === "shop_product_add") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-      if (config.shopProducts.length >= 25) {
-        return interaction.reply({ content: "You can only have 25 shop products.", ephemeral: true });
-      }
-      return interaction.showModal(addShopProductModal());
-    }
-
-    // SAVE SHOP PRODUCT
-    if (interaction.isModalSubmit() && interaction.customId === "shop_product_modal") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-      if (config.shopProducts.length >= 25) {
-        return interaction.reply({ content: "You can only have 25 shop products.", ephemeral: true });
-      }
-      const name = interaction.fields.getTextInputValue("product_name").trim();
-      const description = interaction.fields.getTextInputValue("product_description").trim();
-      const price = interaction.fields.getTextInputValue("product_price").trim();
-      if (!name || !description || !price) {
-        return interaction.reply({ content: "Fill in the product name, description, and price.", ephemeral: true });
-      }
-      config.shopProducts.push({ name: name.slice(0, 80), description: description.slice(0, 200), price: price.slice(0, 40) });
-      saveDB();
-      return interaction.reply({ content: `Added **${safeText(name, 80)}** to the shop. Reopen \`/setup\` → Shop Settings to view the updated catalog.`, ephemeral: true });
-    }
-
-    // ADD TICKET OPTION
-    if (interaction.isButton() && interaction.customId === "ticket_option_add") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      if (config.ticketOptions.length >= 25) {
-        return interaction.reply({ content: "You can only have 25 ticket options.", ephemeral: true });
-      }
-
-      return interaction.showModal(addTicketOptionModal());
-    }
-
-    // SUBMIT NEW TICKET OPTION FORM
-    if (interaction.isModalSubmit() && interaction.customId === "ticket_option_modal") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      const name = interaction.fields.getTextInputValue("option_name").trim();
-      const description = interaction.fields.getTextInputValue("option_description").trim();
-
-      if (!name || !description) {
-        return interaction.reply({ content: "Enter an option name and description.", ephemeral: true });
-      }
-
-      if (config.ticketOptions.length >= 25) {
-        return interaction.reply({ content: "You can only have 25 ticket options.", ephemeral: true });
-      }
-
-      pendingTicketOptions.set(`${interaction.guildId}:${interaction.user.id}`, {
-        name: name.slice(0, 50),
-        description: description.slice(0, 100),
-      });
-
-      return interaction.reply({
-        content: `**${name}**\n${description}\n\nNow select the staff role for this ticket option.`,
-        components: [rolePicker("ticket_option_staff_role", "Select assigned staff role")],
-        ephemeral: true,
-      });
-    }
-
-    // SELECT STAFF ROLE FOR NEW TICKET OPTION
-    if (interaction.isRoleSelectMenu() && interaction.customId === "ticket_option_staff_role") {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      const key = `${interaction.guildId}:${interaction.user.id}`;
-      const pending = pendingTicketOptions.get(key);
-
-      if (!pending) {
-        return interaction.reply({
-          content: "That ticket option form expired. Click Add option and try again.",
-          ephemeral: true,
-        });
-      }
-
-      config.ticketOptions.push({
-        name: pending.name,
-        description: pending.description,
-        roleId: interaction.values[0],
-      });
-
-      pendingTicketOptions.delete(key);
-      saveDB();
-
-      return interaction.update({
-        content:
-          `**Ticket option added!**\n\n` +
-          `Name: **${pending.name}**\n` +
-          `Description: ${pending.description}\n` +
-          `Staff role: <@&${interaction.values[0]}>\n\n` +
-          "You can add another option below.",
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId("ticket_option_add")
-              .setLabel("Add option")
-              .setEmoji("➕")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId("setup_back")
-              .setLabel("Back to Setup")
-              .setStyle(ButtonStyle.Secondary)
-          ),
-        ],
-      });
-    }
-
-    // ROLE SELECTORS
-    if (interaction.isRoleSelectMenu()) {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      const id = interaction.values[0];
-      const customId = interaction.customId;
-
-      const singleSettings = {
-        setup_role_staff: "staffRoleId",
-        setup_role_void: "voidRoleId",
-        setup_shop_manager_role: "shopManagerRoleId",
-      };
-
-      if (singleSettings[customId]) {
-        config[singleSettings[customId]] = id;
-      } else if (customId === "setup_role_removal") {
-        config.removalRoleIds = interaction.values;
-      } else if (customId === "setup_role_restorable") {
-        config.restorableRoleIds = interaction.values;
-      } else if (customId === "setup_role_termination") {
-        config.terminationRoleIds = interaction.values;
-      } else if (customId === "setup_strike_1") {
-        config.strikeRoles["strike 1"] = id;
-      } else if (customId === "setup_strike_2") {
-        config.strikeRoles["strike 2"] = id;
-      } else if (customId === "setup_strike_3") {
-        config.strikeRoles["strike 3"] = id;
+    if (interaction.isRepliable()) {
+      if (interaction.deferred || interaction.replied) {
+        await interaction.followUp(response).catch(() => {});
       } else {
-        return;
-      }
-
-      saveDB();
-
-      const section = customId.startsWith("setup_strike") ? "strikes" :
-        customId === "setup_shop_manager_role" ? "shop" : "roles";
-      return interaction.update(setupSectionMessage(section, config));
-    }
-
-    // CHANNEL SELECTORS
-    if (interaction.isChannelSelectMenu()) {
-      if (!isAdmin(interaction.member)) {
-        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
-      }
-
-      const channelId = interaction.values[0];
-
-      const channelSettings = {
-        setup_ticket_category: "ticketCategoryId",
-        setup_ticket_panel: "ticketPanelChannelId",
-        setup_ticket_logs: "ticketLogChannelId",
-        setup_channel_infraction: "infractionLogChannelId",
-        setup_channel_promotion: "promotionLogChannelId",
-        setup_channel_moderation: "moderationLogChannelId",
-        setup_channel_security: "securityLogChannelId",
-        setup_shop_orders: "shopOrderChannelId",
-      };
-
-      const setting = channelSettings[interaction.customId];
-      if (!setting) return;
-
-      config[setting] = channelId;
-      saveDB();
-
-      const section = interaction.customId.startsWith("setup_ticket") ? "tickets" :
-        interaction.customId === "setup_shop_orders" ? "shop" : "logs";
-      return interaction.update(setupSectionMessage(section, config));
-    }
-
-    // SELECT SHOP PRODUCT TO ORDER
-    if (interaction.isStringSelectMenu() && interaction.customId === "shop_order_select") {
-      const productIndex = Number(interaction.values[0]);
-      const product = config.shopProducts[productIndex];
-      if (!product) return interaction.reply({ content: "That product is no longer available.", ephemeral: true });
-      return interaction.showModal(shopOrderModal(productIndex));
-    }
-
-    // SUBMIT SHOP ORDER
-    if (interaction.isModalSubmit() && interaction.customId.startsWith("shop_order_modal:")) {
-      const productIndex = Number(interaction.customId.split(":")[1]);
-      const product = config.shopProducts[productIndex];
-      if (!product) return interaction.reply({ content: "That product is no longer available.", ephemeral: true });
-      const quantityText = interaction.fields.getTextInputValue("order_quantity").trim();
-      const quantity = Number(quantityText);
-      const notes = interaction.fields.getTextInputValue("order_notes").trim();
-      if (!/^\d+$/.test(quantityText) || quantity < 1 || quantity > 99) {
-        return interaction.reply({ content: "Enter a quantity from 1 to 99.", ephemeral: true });
-      }
-      if (!config.shopOrderChannelId) {
-        return interaction.reply({ content: "The order destination is not configured. Ask an administrator to set it in `/setup` → Shop Settings.", ephemeral: true });
-      }
-      const orderChannel = await interaction.guild.channels.fetch(config.shopOrderChannelId).catch(() => null);
-      if (!orderChannel || !orderChannel.isTextBased() || !orderChannel.send) {
-        return interaction.reply({ content: "The configured order channel could not be found. Ask an administrator to update Shop Settings.", ephemeral: true });
-      }
-      const orderId = config.nextOrderId++;
-      const orderKey = `${interaction.guildId}:${orderId}`;
-      const orderRecord = {
-        id: orderId,
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        productName: product.name,
-        price: product.price,
-        quantity,
-        notes,
-        status: "Pending",
-        channelId: orderChannel.id,
-        createdAt: Date.now(),
-      };
-      db.orders ||= {};
-      db.orders[orderKey] = orderRecord;
-      saveDB();
-      const orderEmbed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle(`New Shop Order #${orderId}`)
-        .addFields(
-          { name: "Customer", value: `${interaction.user} (\`${interaction.user.id}\`)` },
-          { name: "Product", value: safeText(product.name, 80), inline: true },
-          { name: "Unit Price", value: safeText(product.price, 40), inline: true },
-          { name: "Quantity", value: String(quantity), inline: true },
-          { name: "Notes", value: notes ? safeText(notes, 500) : "None" },
-          { name: "Status", value: "🟡 Pending", inline: true }
-        )
-        .setTimestamp();
-      const orderMessage = await orderChannel.send({ embeds: [orderEmbed], components: [shopOrderButtons(orderId)] });
-      orderRecord.messageId = orderMessage.id;
-      saveDB();
-      return interaction.reply({ content: `Your order #${orderId} for **${safeText(product.name, 80)}** (quantity: ${quantity}) has been sent.`, ephemeral: true });
-    }
-
-    // STAFF DM MESSAGE SUBMISSION FOR AN ORDER
-    if (interaction.isModalSubmit() && interaction.customId.startsWith("shop_order_dm_modal:")) {
-      const orderId = Number(interaction.customId.split(":")[1]);
-      const order = db.orders?.[`${interaction.guildId}:${orderId}`];
-      if (!order) return interaction.reply({ content: "That order could not be found.", ephemeral: true });
-      if (!isAdmin(interaction.member) && !hasRole(interaction.member, config.shopManagerRoleId)) {
-        return interaction.reply({ content: "You are not allowed to manage shop orders.", ephemeral: true });
-      }
-      const message = interaction.fields.getTextInputValue("dm_message").trim();
-      const customer = await client.users.fetch(order.userId).catch(() => null);
-      if (!customer) return interaction.reply({ content: "I couldn't find that customer account.", ephemeral: true });
-      try {
-        await customer.send({ embeds: [new EmbedBuilder().setColor(0x2878d0)
-          .setTitle(`Message about Vanta Systems Order #${orderId}`)
-          .setDescription(message).setTimestamp()] });
-        return interaction.reply({ content: `Your message was sent to <@${order.userId}>.`, ephemeral: true });
-      } catch {
-        return interaction.reply({ content: "I couldn't DM that customer. They may have DMs disabled.", ephemeral: true });
+        await interaction.reply(response).catch(() => {});
       }
     }
+  }
+});
 
-    // TICKET OPTION SELECT
-    if (interaction.isStringSelectMenu() && interaction.customId === "ticket_option_select") {
-      const index = Number(interaction.values[0]);
-      const option = config.ticketOptions[index];
-
-      if (!option) {
-        return interaction.reply({ content: "That ticket option is no longer available.", ephemeral: true });
-      }
-
-      return createTicket(interaction, option);
-    }
-
-    // TICKET BUTTONS
-    if (interaction.isButton()) {
-      const orderAction = /^(shop_order_accept|shop_order_decline|shop_order_dm):(\d+)$/.exec(interaction.customId);
-      if (orderAction) {
-        if (!isAdmin(interaction.member) && !hasRole(interaction.member, config.shopManagerRoleId)) {
-          return interaction.reply({ content: "You are not allowed to manage shop orders.", ephemeral: true });
-        }
-        const action = orderAction[1];
-        const orderId = Number(orderAction[2]);
-        const order = db.orders?.[`${interaction.guildId}:${orderId}`];
-        if (!order) return interaction.reply({ content: "That order could not be found.", ephemeral: true });
-        if (action === "shop_order_dm") return interaction.showModal(shopOrderDMModal(orderId));
-        if (order.status !== "Pending") {
-          return interaction.reply({ content: `This order has already been ${order.status.toLowerCase()}.`, ephemeral: true });
-        }
-        const accepted = action === "shop_order_accept";
-        order.status = accepted ? "Accepted" : "Declined";
-        order.reviewedBy = interaction.user.id;
-        order.reviewedAt = Date.now();
-        saveDB();
-        const existingFields = (interaction.message.embeds[0]?.fields || [])
-          .filter(field => field.name !== "Status" && field.name !== "Reviewed by")
-          .map(field => ({ name: field.name, value: field.value, inline: field.inline }));
-        const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
-          .setColor(accepted ? 0x2ecc71 : 0xe74c3c)
-          .setTitle(`Shop Order #${orderId} — ${order.status}`)
-          .setFields(
-            ...existingFields,
-            { name: "Status", value: accepted ? "✅ Accepted" : "❌ Declined", inline: true },
-            { name: "Reviewed by", value: `${interaction.user}`, inline: true }
-          );
-        await interaction.message.edit({ embeds: [updatedEmbed], components: [shopOrderButtons(orderId, true)] });
-        const customer = await client.users.fetch(order.userId).catch(() => null);
-        let dmSent = false;
-        if (customer) {
-          try {
-            await customer.send({ embeds: [new EmbedBuilder()
-              .setColor(accepted ? 0x2ecc71 : 0xe74c3c)
-              .setTitle(`Your Vanta Systems Order #${orderId} Was ${order.status}`)
-              .setDescription(accepted
-                ? `Good news! Your order for **${safeText(order.productName, 80)}** has been accepted by the Vanta Systems team.`
-                : `Your order for **${safeText(order.productName, 80)}** has been declined by the Vanta Systems team. Please contact the server if you have questions.`)
-              .addFields({ name: "Quantity", value: String(order.quantity), inline: true },
-                { name: "Status", value: order.status, inline: true })
-              .setTimestamp()] });
-            dmSent = true;
-          } catch {}
-        }
-        return interaction.reply({ content: `Order #${orderId} ${order.status.toLowerCase()}. Customer DM ${dmSent ? "sent" : "could not be delivered (their DMs may be closed)"}.`, ephemeral: true });
-      }
-
-      const ticket = db.tickets[interaction.channelId];
-
-      if (interaction.customId === "ticket_claim") {
-        if (!ticket || ticket.status !== "open") {
-          return interaction.reply({ content: "This is not an open ticket.", ephemeral: true });
-        }
-
-        if (!isAdmin(interaction.member) && !hasRole(interaction.member, ticket.staffRoleId)) {
-          return interaction.reply({ content: "Only this ticket's assigned staff can claim it.", ephemeral: true });
-        }
-
-        if (ticket.claimedBy) {
-          return interaction.reply({
-            content: `This ticket has already been claimed by <@${ticket.claimedBy}>.`,
-            ephemeral: true,
-          });
-        }
-
-        ticket.claimedBy = interaction.user.id;
-        saveDB();
-
-        await interaction.message.edit({
-          embeds: [ticketEmbed(ticket)],
-          components: [ticketButtons()],
-        });
-
-        return interaction.reply({ content: "You claimed this ticket.", ephemeral: true });
-      }
+client.login(TOKEN).catch(error => {
+  console.error("Vanta Systems failed to log in:", error);
+  process.exit(1);
+});
