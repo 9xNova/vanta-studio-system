@@ -1,5 +1,3 @@
-
-
 require("dotenv").config();
 
 const {
@@ -499,7 +497,6 @@ function backButton() {
       .setStyle(ButtonStyle.Secondary)
   );
 }
-
 function rolePicker(customId, placeholder, multiple = false) {
   return new ActionRowBuilder().addComponents(
     new RoleSelectMenuBuilder()
@@ -559,11 +556,25 @@ function shopProductsDescription(config) {
   ).join("\n\n");
 }
 
-function shopSetupComponents() {
-  return [
+function shopSetupComponents(config) {
+  const components = [
     channelPicker("setup_shop_orders", "Select order destination channel"),
     rolePicker("setup_shop_manager_role", "Select order management role"),
-    new ActionRowBuilder().addComponents(
+  ];
+
+  if (config.shopProducts.length) {
+    const deleteMenu = new StringSelectMenuBuilder()
+      .setCustomId("shop_product_delete_select")
+      .setPlaceholder("Select a product to delete")
+      .addOptions(config.shopProducts.slice(0, 25).map((product, index) => ({
+        label: safeText(product.name, 100),
+        description: safeText(product.price || "", 100) || "Shop product",
+        value: String(index),
+      })));
+    components.push(new ActionRowBuilder().addComponents(deleteMenu));
+  }
+
+  components.push(new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId("shop_product_add")
         .setLabel("Add Product")
@@ -573,8 +584,9 @@ function shopSetupComponents() {
         .setCustomId("setup_back")
         .setLabel("Back to Setup")
         .setStyle(ButtonStyle.Secondary)
-    ),
-  ];
+    ));
+
+  return components;
 }
 
 function addShopProductModal() {
@@ -695,7 +707,7 @@ function setupSectionMessage(section, config) {
         `Order management role: ${config.shopManagerRoleId ? `<@&${config.shopManagerRoleId}>` : "Not set"}\n\n` +
         `**Products**\n${shopProductsDescription(config)}\n\n` +
         "Choose the order channel and staff role, then add products.",
-      components: shopSetupComponents(),
+      components: shopSetupComponents(config),
     };
   }
 
@@ -983,7 +995,7 @@ client.on("interactionCreate", async interaction => {
   try {
     // OPEN SETUP
     if (interaction.isChatInputCommand() && interaction.commandName === "setup") {
-      if (!isAdmin(interaction.member)) {
+            if (!isAdmin(interaction.member)) {
         return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
 
@@ -1015,6 +1027,23 @@ client.on("interactionCreate", async interaction => {
       });
     }
 
+    // DELETE SHOP PRODUCT
+    if (interaction.isStringSelectMenu() && interaction.customId === "shop_product_delete_select") {
+      if (!isAdmin(interaction.member)) {
+        return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
+      }
+      const productIndex = Number(interaction.values[0]);
+      if (!Number.isInteger(productIndex) || productIndex < 0 || productIndex >= config.shopProducts.length) {
+        return interaction.reply({ content: "That product could not be found. Reopen Shop Settings and try again.", ephemeral: true });
+      }
+      const [removedProduct] = config.shopProducts.splice(productIndex, 1);
+      saveDB();
+      return interaction.update({
+        ...setupSectionMessage("shop", config),
+        content: setupSectionMessage("shop", config).content + `\n\nDeleted **${safeText(removedProduct.name, 80)}**.`,
+      });
+    }
+
     // ADD SHOP PRODUCT
     if (interaction.isButton() && interaction.customId === "shop_product_add") {
       if (!isAdmin(interaction.member)) {
@@ -1042,7 +1071,7 @@ client.on("interactionCreate", async interaction => {
       }
       config.shopProducts.push({ name: name.slice(0, 80), description: description.slice(0, 200), price: price.slice(0, 40) });
       saveDB();
-      return interaction.reply({ content: `Added **${safeText(name, 80)}** to the shop. Reopen `/setup` → Shop Settings to view the updated catalog.`, ephemeral: true });
+      return interaction.reply({ content: `Added **${safeText(name, 80)}** to the shop. Reopen \`/setup\` → Shop Settings to view the updated catalog.`, ephemeral: true });
     }
 
     // ADD TICKET OPTION
@@ -1466,8 +1495,7 @@ client.on("interactionCreate", async interaction => {
           .map(role => role.id);
 
         const removeIds = config.removalRoleIds.filter(id => member.roles.cache.has(id));
-
-        if (removeIds.length) {
+                if (removeIds.length) {
           await member.roles.remove(removeIds, `Suspended: ${reason}`);
         }
       }
