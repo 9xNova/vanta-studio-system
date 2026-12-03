@@ -220,7 +220,7 @@ async function sendCaseDM(guild, userId, record, action = "issued") {
   }
 
   const isVoid = action === "voided";
-  const isPromotion = record.type === "promotion";
+  const isPromotion = record.type === "Promotion";
 
   const title = isVoid
     ? `${isPromotion ? "Promotion" : "Infraction"} Voided`
