@@ -94,7 +94,7 @@ function getConfig(guildId) {
     dashboardTitle: "Welcome to Our Community",
     dashboardDescription: "Welcome! Use the buttons below to explore our community and find the information you need.",
     dashboardBannerUrl: "",
-    dashboardFooter: "Vanta Systems",
+    dashboardFooter: "Nexora Systems",
     dashboardColor: "5865F2",
     dashboardButtons: [],
     nextOrderId: 1,
@@ -869,7 +869,7 @@ function setupSectionMessage(section, config) {
   if (section === "tickets") {
     return {
       content:
-        "**Vanta Systems — Ticket Configuration**\n" +
+        "**Nexora Systems — Ticket Configuration**\n" +
         `Category: ${config.ticketCategoryId ? `<#${config.ticketCategoryId}>` : "Not set"}\n` +
         `Panel channel: ${config.ticketPanelChannelId ? `<#${config.ticketPanelChannelId}>` : "Not set"}\n` +
         `Log channel: ${config.ticketLogChannelId ? `<#${config.ticketLogChannelId}>` : "Not set"}\n\n` +
@@ -882,7 +882,7 @@ function setupSectionMessage(section, config) {
   if (section === "roles") {
     return {
       content:
-        "**Vanta Systems — Staff Roles**\n" +
+        "**Nexora Systems — Staff Roles**\n" +
         `Staff role: ${config.staffRoleId ? `<@&${config.staffRoleId}>` : "Not set"}\n` +
         `Void authorization: ${config.voidRoleId ? `<@&${config.voidRoleId}>` : "Not set"}\n\n` +
         `Suspension removal roles: ${config.removalRoleIds.map(id => `<@&${id}>`).join(", ") || "None"}\n` +
@@ -902,7 +902,7 @@ function setupSectionMessage(section, config) {
   if (section === "logs") {
     return {
       content:
-        "**Vanta Systems — Log Channels**\n" +
+        "**Nexora Systems — Log Channels**\n" +
         `Infraction logs: ${config.infractionLogChannelId ? `<#${config.infractionLogChannelId}>` : "Not set"}\n` +
         `Promotion logs: ${config.promotionLogChannelId ? `<#${config.promotionLogChannelId}>` : "Not set"}\n` +
         `Moderation logs: ${config.moderationLogChannelId ? `<#${config.moderationLogChannelId}>` : "Not set"}\n` +
@@ -921,7 +921,7 @@ function setupSectionMessage(section, config) {
   if (section === "shop") {
     return {
       content:
-        "**Vanta Systems — Shop Settings**\n" +
+        "**Nexora Systems — Shop Settings**\n" +
         `Order destination: ${config.shopOrderChannelId ? `<#${config.shopOrderChannelId}>` : "Not set"}\n` +
         `Review channel: ${config.reviewChannelId ? `<#${config.reviewChannelId}>` : "Not set"}\n` +
         `Order management role: ${config.shopManagerRoleId ? `<@&${config.shopManagerRoleId}>` : "Not set"}\n\n` +
@@ -951,7 +951,7 @@ function setupSectionMessage(section, config) {
     const buttonSummary = (config.dashboardButtons || []).map(button => `• **${safeText(button.label, 80)}** — ${safeText(button.url, 150)}`).join("\n") || "No buttons configured";
     return {
       content:
-        "**Vanta Systems — Dashboard Settings**\n" +
+        "**Nexora Systems — Dashboard Settings**\n" +
         `Post channel: ${config.dashboardChannelId ? `<#${config.dashboardChannelId}>` : "Not set"}\n` +
         `Title: ${safeText(config.dashboardTitle, 100)}\n` +
         `Banner: ${config.dashboardBannerUrl ? "Configured" : "Not set"}\n` +
@@ -964,7 +964,7 @@ function setupSectionMessage(section, config) {
 
   return {
     content:
-      "**Vanta Systems — Strike Roles**\n" +
+      "**Nexora Systems — Strike Roles**\n" +
       `Strike 1: ${config.strikeRoles["strike 1"] ? `<@&${config.strikeRoles["strike 1"]}>` : "Not set"}\n` +
       `Strike 2: ${config.strikeRoles["strike 2"] ? `<@&${config.strikeRoles["strike 2"]}>` : "Not set"}\n` +
       `Strike 3: ${config.strikeRoles["strike 3"] ? `<@&${config.strikeRoles["strike 3"]}>` : "Not set"}\n\n` +
@@ -1011,7 +1011,7 @@ function addTicketOptionModal() {
 const commands = [
   new SlashCommandBuilder()
     .setName("setup")
-    .setDescription("Open the Vanta Systems configuration menu.")
+    .setDescription("Open the Nexora Systems configuration menu.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
   new SlashCommandBuilder()
@@ -1195,12 +1195,12 @@ const client = new Client({
 // =====================================
 
 client.once("ready", async () => {
-  console.log(`Vanta Systems logged in as ${client.user.tag}`);
+  console.log(`Nexora Systems logged in as ${client.user.tag}`);
 
   try {
     const rest = new REST({ version: "10" }).setToken(TOKEN);
     await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
-    console.log(`Registered ${commands.length} Vanta Systems slash commands.`);
+    console.log(`Registered ${commands.length} Nexora Systems slash commands.`);
   } catch (error) {
     console.error("Could not register slash commands:", error);
   }
@@ -1306,7 +1306,7 @@ client.on("interactionCreate", async interaction => {
         return interaction.reply({ content: "Administrator permission required.", ephemeral: true });
       }
             return interaction.reply({
-        content: "**Vanta Systems Configuration**\nChoose a section below.",
+        content: "**Nexora Systems Configuration**\nChoose a section below.",
         components: [setupMenu()],
         ephemeral: true,
       });
@@ -1328,7 +1328,7 @@ client.on("interactionCreate", async interaction => {
       }
 
       return interaction.update({
-        content: "**Vanta Systems Configuration**\nChoose a section below.",
+        content: "**Nexora Systems Configuration**\nChoose a section below.",
         components: [setupMenu()],
       });
     }
@@ -1907,7 +1907,7 @@ client.on("interactionCreate", async interaction => {
       if (!customer) return interaction.reply({ content: "I couldn't find that customer account.", ephemeral: true });
       try {
         await customer.send({ embeds: [new EmbedBuilder().setColor(0x2878d0)
-          .setTitle(`Message about Vanta Systems Order #${orderId}`)
+          .setTitle(`Message about Nexora Systems Order #${orderId}`)
           .setDescription(message).setTimestamp()] });
         return interaction.reply({ content: `Your message was sent to <@${order.userId}>.`, ephemeral: true });
       } catch {
@@ -1998,10 +1998,10 @@ client.on("interactionCreate", async interaction => {
           try {
             await customer.send({ embeds: [new EmbedBuilder()
               .setColor(accepted ? 0x2ecc71 : 0xe74c3c)
-              .setTitle(`Your Vanta Systems Order #${orderId} Was ${order.status}`)
+              .setTitle(`Your Nexora Systems Order #${orderId} Was ${order.status}`)
               .setDescription(accepted
-                ? `Good news! Your order for **${safeText(order.productName, 80)}** has been accepted by the Vanta Systems team.`
-                : `Your order for **${safeText(order.productName, 80)}** has been declined by the Vanta Systems team. Please contact the server if you have questions.`)
+                ? `Good news! Your order for **${safeText(order.productName, 80)}** has been accepted by the Nexora Systems team.`
+                : `Your order for **${safeText(order.productName, 80)}** has been declined by the Nexora Systems team. Please contact the server if you have questions.`)
               .addFields({ name: "Quantity", value: String(order.quantity), inline: true },
                 { name: "Status", value: order.status, inline: true })
               .setTimestamp()] });
@@ -2112,7 +2112,7 @@ client.on("interactionCreate", async interaction => {
 
         const panelEmbed = new EmbedBuilder()
           .setColor(0x2878d0)
-          .setTitle("Vanta Systems | Support")
+          .setTitle("Nexora Systems | Support")
           .setDescription("Choose a department from the menu below to open a support ticket.")
           .setTimestamp();
 
@@ -2192,7 +2192,7 @@ client.on("interactionCreate", async interaction => {
       }
       const embed = new EmbedBuilder()
         .setColor(0x2878d0)
-        .setTitle("Vanta Systems | Shop")
+        .setTitle("Nexora Systems | Shop")
         .setDescription(config.shopProducts.map((product, index) =>
           `**${index + 1}. ${safeText(product.name, 80)}** — ${safeText(product.price, 40)}\n${safeText(product.description, 200)}`
         ).join("\n\n"))
@@ -2700,6 +2700,6 @@ client.on("messageCreate", async message => {
 });
 
 client.login(TOKEN).catch(error => {
-  console.error("Vanta Systems failed to log in:", error);
+  console.error("Nexora Systems failed to log in:", error);
   process.exit(1);
 });
