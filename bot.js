@@ -684,7 +684,7 @@ function shopOrderButtons(orderId, decisionMade = false) {
 function reviewModal() {
   return new ModalBuilder()
     .setCustomId("customer_review_modal")
-    .setTitle("Leave a Vanta Studio Review")
+    .setTitle("Leave a Nexora Studio Review")
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder().setCustomId("review_rating").setLabel("Rating (1 to 5 stars)")
@@ -694,7 +694,7 @@ function reviewModal() {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder().setCustomId("review_text").setLabel("Your review")
           .setStyle(TextInputStyle.Paragraph).setMinLength(5).setMaxLength(1500).setRequired(true)
-          .setPlaceholder("Tell us about your experience with Vanta Studio.")
+          .setPlaceholder("Tell us about your experience with Nexora Studio.")
       )
     );
 }
@@ -827,7 +827,7 @@ function applicationQuestionsComponents(config, app) {
 function applicationEmbed(app) {
   return new EmbedBuilder()
     .setColor(0x7c3aed)
-    .setTitle(`Vanta Studio | ${safeText(app.name, 200)}`)
+    .setTitle(`Nexora Studio | ${safeText(app.name, 200)}`)
     .setDescription(safeText(app.description || "Click the button below to apply.", 3500))
     .setFooter({ text: `${app.questions.length} application question(s)` });
 }
@@ -937,7 +937,7 @@ function setupSectionMessage(section, config) {
       ? selected.questions.map((q, i) => `**${i + 1}.** ${safeText(q, 180)}`).join("\n")
       : "No questions configured yet.";
     return {
-      content: "**Vanta Studio — Application Settings**\n" +
+      content: "**Nexora Studio — Application Settings**\n" +
         `Application panel channel: ${config.applicationPanelChannelId ? `<#${config.applicationPanelChannelId}>` : "Not set"}\n` +
         `Application review channel: ${config.applicationReviewChannelId ? `<#${config.applicationReviewChannelId}>` : "Not set"}\n` +
         `Accepted role: ${config.applicationAcceptedRoleId ? `<@&${config.applicationAcceptedRoleId}>` : "Not set"}\n\n` +
@@ -1131,7 +1131,7 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("review")
-    .setDescription("Leave a review for Vanta Studio."),
+    .setDescription("Leave a review for Nexora Studio."),
 
   new SlashCommandBuilder()
     .setName("order-deadline")
@@ -2259,8 +2259,8 @@ client.on("interactionCreate", async interaction => {
       if (manager && order.userId !== interaction.user.id) {
         const customer = await client.users.fetch(order.userId).catch(() => null);
         if (customer) await customer.send({ embeds: [new EmbedBuilder().setColor(0x777777)
-          .setTitle(`Vanta Studio Order #${orderId} Cancelled`)
-          .setDescription(`Your order for **${safeText(order.productName, 80)}** has been cancelled by the Vanta Studio team.
+          .setTitle(`Nexora Studio Order #${orderId} Cancelled`)
+          .setDescription(`Your order for **${safeText(order.productName, 80)}** has been cancelled by the Nexora Studio team.
 **Reason:** ${safeText(reason, 300)}`)
           .setTimestamp()] }).catch(() => {});
       }
@@ -2280,7 +2280,7 @@ client.on("interactionCreate", async interaction => {
       const deadlineEmbed = new EmbedBuilder()
         .setColor(0x8b5cf6)
         .setTitle(`Estimated Completion Date — Order #${orderId}`)
-        .setDescription(`The Vanta Studio team has updated the estimated completion date for your **${safeText(order.productName, 80)}** order.`)
+        .setDescription(`The Nexora Studio team has updated the estimated completion date for your **${safeText(order.productName, 80)}** order.`)
         .addFields(
           { name: "Estimated completion", value: safeText(estimatedDate, 100), inline: true },
           { name: "Current order status", value: safeText(order.status, 40), inline: true }
