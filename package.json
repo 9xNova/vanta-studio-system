@@ -1,7 +1,7 @@
 {
-  "name": "vanta-systems",
+  "name": "Nexora-Systems",
   "version": "1.0.0",
-  "description": "Vanta Systems Discord Bot",
+  "description": "Nexora Systems Discord Bot",
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js"
